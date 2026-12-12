@@ -7,7 +7,7 @@ autor_serv.py.
 DEFAULTS
 --------
 Protocol:       all
-Camera API:     port 8083 (--api-port)
+Camera API:     port 80 (--api-port)
 HTTP/UI:        port 8080 (--http-port)
 RTSP:           port 8554 (--rtsp-port)
 TCP stream:     port 9000 + camera ID
@@ -16,20 +16,17 @@ Cameras:        0 and 1 (--cameras)
 Image size:     640 x 480 (--width, --height)
 Frame rate:     30 fps (--fps)
 Initial gain:   1.0 (--gain)
-Initial exposure: cam0=13500, cam1=3200 microseconds
-                 (--exposure overrides the value for all configured cameras;
-                  other camera IDs default to 2000 microseconds)
+Initial exposure: 2000 microseconds (--exposure)
 
 MODE AVAILABILITY
 -----------------
 The GPIO API is started in every protocol mode. The API server listens on
---api-port (default 8083), including when --protocol all republishes the local
-MJPEG feeds as RTSP.
+--api-port (default 80), including when --protocol all uses RTSP proxies.
 
-The camera control API and TIFF snapshot functions use Picamera2. They are
-available in --protocol http, --protocol tcp, and --protocol all modes. They
-are unavailable in RTSP-only mode. The configured initial exposure is passed
-to rpicam-vid as its shutter time in RTSP-only mode.
+The camera control API and TIFF snapshot functions use Picamera2.
+They are available in --protocol http and --protocol tcp modes. In
+--protocol all and --protocol rtsp modes, camera control and TIFF snapshots
+are unavailable.
 
 GPIO API
 --------
@@ -80,7 +77,7 @@ Returns the camera control web page.
 
 GET /status
 Returns JSON with per-camera fps, gain, and exposure_us, for example:
-{"cam0":{"fps":29.8,"gain":1.0,"exposure_us":13500}}
+{"cam0":{"fps":29.8,"gain":1.0,"exposure_us":2000}}
 
 POST /controls
 JSON request body (cam_id is required; gain and exposure_us are optional):
@@ -116,20 +113,21 @@ Example: camera 0 uses port 9000; camera 1 uses port 9001.
 
 RTSP STREAM
 -----------
-In RTSP modes, each camera is published at:
+In --protocol rtsp or proxy modes, each camera is published at:
   rtsp://<server-ip>:<rtsp-port>/cam<camera_id>
 Default port is 8554; for example: rtsp://<server-ip>:8554/cam0.
 
 STARTUP EXAMPLES
 ----------------
-Start HTTP and camera API on unprivileged defaults:
+Start HTTP and camera API on defaults (camera API requires suitable privileges
+when binding port 80):
   python3 autor_serv.py --protocol http --cameras 0 1
 
-Override the camera API port if needed:
-  python3 autor_serv.py --protocol http --api-port 8084 --cameras 0 1
+Use an unprivileged camera API port:
+  python3 autor_serv.py --protocol http --api-port 8082 --cameras 0 1
 
 Start TCP streams and camera API:
-  python3 autor_serv.py --protocol tcp --cameras 0 1
+  python3 autor_serv.py --protocol tcp --api-port 8082 --cameras 0 1
 
 Use RTSP and proxied HTTP/TCP streams (camera control API and TIFF snapshots
 are not available in this mode; GPIO API remains available):
@@ -157,9 +155,8 @@ Stop, restart, or disable:
   sudo systemctl restart autor-serv.service
   sudo systemctl disable autor-serv.service
 
-The unit uses --protocol all by default. This mode captures both cameras with
-Picamera2 and republishes the local MJPEG feeds through mediamtx and ffmpeg;
-PyAV and rpicam-vid are not needed for that mode. Edit ExecStart to select a
-different protocol or cameras.
+The unit uses --protocol all by default. In this mode the RTSP publisher
+requires mediamtx, rpicam-vid, and ffmpeg; HTTP/TCP proxying additionally
+requires PyAV. Edit ExecStart to select a different protocol or cameras.
 systemd restarts the process after an unexpected worker or camera-capture
 failure. Normal systemctl stop sends SIGTERM and shuts the server down cleanly.

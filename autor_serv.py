@@ -50,10 +50,9 @@ DEFAULT_FPS      = 30
 DEFAULT_CAMERAS  = [0, 1]
 DEFAULT_GAIN     = 1.0
 DEFAULT_EXPOSURE = 2000   # µs  (sensor range: 11 – 999949 µs)
-DEFAULT_EXPOSURES = {0: 13500, 1: 3200}
 
 HTTP_PORT     = 8080
-API_PORT      = 8083
+API_PORT      = 80
 STREAM_BASE_PORT = 8081   # camera 1 → 8081, camera 2 → 8082
 RTSP_PORT     = 8554
 TCP_BASE_PORT = 9000
@@ -610,13 +609,15 @@ class _MJPEGHandler(BaseHTTPRequestHandler):
     # ── POST /controls ────────────────────────────────────────────────────────
 
     def _handle_controls(self) -> None:
-        length = int(self.headers.get("Content-Length", 0))
-        body   = self.rfile.read(length)
         try:
+            length = int(self.headers.get("Content-Length", 0))
+            body = self.rfile.read(length)
             req        = json.loads(body)
             cam_id     = int(req["cam_id"])
-            new_gain   = float(req.get("gain",        DEFAULT_GAIN))
             current_controls = cam_controls.get(cam_id, {})
+            new_gain = float(req.get(
+                "gain", current_controls.get("gain", self.init_gain),
+            ))
             new_exp_us = int(req.get(
                 "exposure_us",
                 current_controls.get(
@@ -1078,26 +1079,31 @@ def main() -> None:
     parser.add_argument("--fps",      type=int,   default=DEFAULT_FPS)
     parser.add_argument("--gain",     type=float, default=DEFAULT_GAIN,
                         help="Initial analogue gain 1.0–16.0 (default 1.0)")
-    parser.add_argument("--exposure", type=int,   default=None,
+    parser.add_argument("--exposure", type=int,   default=DEFAULT_EXPOSURE,
                         metavar="US",
-                        help="Override initial exposure time in µs for all cameras")
+                        help="Initial exposure time in µs for all cameras (default: 2000)")
     parser.add_argument("--cameras",  type=int,   nargs="+",
                         default=DEFAULT_CAMERAS, metavar="N")
     parser.add_argument("--http-port", type=int,  default=HTTP_PORT)
     parser.add_argument("--api-port",  type=int,  default=API_PORT,
-                        help="Camera control API port (default: 8083)")
+                        help="Camera and GPIO API port (default: 80)")
     parser.add_argument("--rtsp-port", type=int,  default=RTSP_PORT)
     args = parser.parse_args()
-    initial_exposures = {
-        cam_id: args.exposure if args.exposure is not None
-        else DEFAULT_EXPOSURES.get(cam_id, DEFAULT_EXPOSURE)
-        for cam_id in args.cameras
-    }
+    initial_exposures = {cam_id: args.exposure for cam_id in args.cameras}
 
     want_http = args.protocol in ("http", "all")
     want_rtsp = args.protocol in ("rtsp", "all")
     want_tcp  = args.protocol in ("tcp",  "all")
     proxy_mode = want_rtsp and (want_http or want_tcp)
+
+    if want_http:
+        stream_ports = {
+            STREAM_BASE_PORT + index for index, _ in enumerate(sorted(set(args.cameras)))
+        }
+        if args.api_port == args.http_port or args.api_port in stream_ports:
+            parser.error(
+                f"API port {args.api_port} conflicts with an HTTP or camera stream port"
+            )
 
     ip        = local_ip()
     tcp_ports = {c: TCP_BASE_PORT + c for c in args.cameras}
@@ -1140,16 +1146,23 @@ def main() -> None:
         _thread(run_rtsp, args.cameras, args.width, args.height,
                 args.fps, args.rtsp_port, ip, stop, initial_exposures)
 
-    # ── HTTP / TCP (picamera2) ─────────────────────────────────────────────────
+    # ── HTTP / TCP ────────────────────────────────────────────────────────────
     if want_http or want_tcp:
         for cam_id in args.cameras:
             buffers[cam_id] = FrameBuffer()
 
-        camera_manager = CameraManager(
-            args.cameras, buffers, args.width, args.height, args.fps,
-            args.gain, initial_exposures,
-        )
-        camera_manager.open_all()
+        if proxy_mode:
+            for cam_id in args.cameras:
+                _thread(
+                    proxy_rtsp, f"rtsp://127.0.0.1:{args.rtsp_port}/cam{cam_id}",
+                    buffers[cam_id], cam_id, stop,
+                )
+        else:
+            camera_manager = CameraManager(
+                args.cameras, buffers, args.width, args.height, args.fps,
+                args.gain, initial_exposures,
+            )
+            camera_manager.open_all()
         if want_http:
             _thread(run_http, buffers, args.http_port,
                     ip, args.rtsp_port, tcp_ports, stop,
@@ -1159,14 +1172,13 @@ def main() -> None:
                 _thread(run_tcp, buffers[cam_id], cam_id,
                         tcp_ports[cam_id], stop)
 
-    # ── All protocols: MediaMTX republishes the local MJPEG feeds ─────────────
+    # ── All protocols: HTTP/TCP proxy the RTSP feeds ───────────────────────────
     if proxy_mode:
         _thread(
             run_rtsp, args.cameras, args.width, args.height,
             args.fps, args.rtsp_port, ip, stop, initial_exposures,
-            args.http_port,
         )
-        log.info("RTSP publishers will connect to the local MJPEG feeds")
+        log.info("HTTP/TCP streams will proxy the RTSP feeds")
 
     _thread(
         run_camera_api, camera_manager, args.api_port, stop,
