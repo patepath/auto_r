@@ -1,0 +1,18 @@
+[Unit]
+Description=Arducam camera streaming server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=admin
+WorkingDirectory=/home/admin/auto_r
+ExecStart=/usr/bin/python3 /home/admin/auto_r/autor_serv.py --protocol all --cameras 0 1
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

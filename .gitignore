@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+*.swp
+*.swp:Zone.Identifier
+*:Zone.Identifier
+auto.key
+auto.crt
+.env
+.venv/

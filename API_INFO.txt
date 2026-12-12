@@ -1,0 +1,165 @@
+CAMERA SERVER V5 - API AND STREAMING REFERENCE
+================================================
+
+This document describes the routes and protocols implemented by
+autor_serv.py.
+
+DEFAULTS
+--------
+Protocol:       all
+Camera API:     port 8083 (--api-port)
+HTTP/UI:        port 8080 (--http-port)
+RTSP:           port 8554 (--rtsp-port)
+TCP stream:     port 9000 + camera ID
+Per-camera HTTP stream ports start at 8081
+Cameras:        0 and 1 (--cameras)
+Image size:     640 x 480 (--width, --height)
+Frame rate:     30 fps (--fps)
+Initial gain:   1.0 (--gain)
+Initial exposure: cam0=13500, cam1=3200 microseconds
+                 (--exposure overrides the value for all configured cameras;
+                  other camera IDs default to 2000 microseconds)
+
+MODE AVAILABILITY
+-----------------
+The GPIO API is started in every protocol mode. The API server listens on
+--api-port (default 8083), including when --protocol all republishes the local
+MJPEG feeds as RTSP.
+
+The camera control API and TIFF snapshot functions use Picamera2. They are
+available in --protocol http, --protocol tcp, and --protocol all modes. They
+are unavailable in RTSP-only mode. The configured initial exposure is passed
+to rpicam-vid as its shutter time in RTSP-only mode.
+
+GPIO API
+--------
+GET /api/gpio/status
+Returns the current GPIO switch/output states, for example:
+{"ok":true,"switches":{"SW1":{"input_gpio":27,"output_gpio":4,"active":false,"state":"LOW"},"SW2":{"input_gpio":22,"output_gpio":17,"active":false,"state":"LOW"}}}
+
+POST /api/gpio/SW1/toggle
+POST /api/gpio/SW2/toggle
+Toggle the output associated with the named physical switch. No request body
+is required. Success returns the output pin and its new state, for example:
+{"ok":true,"switch":"SW1","output_gpio":4,"active":true,"state":"HIGH"}
+The physical switches and API endpoints operate the same outputs.
+An unavailable or unresponsive GPIO controller returns HTTP 503.
+
+CAMERA CONTROL API
+------------------
+Base URL: http://<server-ip>:<api-port>
+Default port: 80
+
+GET /api/cameras/status
+Returns JSON camera status, for example:
+{"ok":true,"cameras":{"cam0":{"open":true,"fps":29.8}}}
+
+GET /api/cameras/<camera_id>/snapshot
+Returns a 16-bit TIFF attachment for a configured camera.
+Example: http://<server-ip>:80/api/cameras/0/snapshot
+Success: HTTP 200, Content-Type: image/tiff
+Unconfigured camera: HTTP 404 with {"ok":false,"error":"..."}
+Capture failure: HTTP 503 with {"ok":false,"error":"..."}
+
+POST /api/cameras/open
+Starts camera capture threads for configured cameras.
+Returns HTTP 200 with {"ok":true,"cameras":{...}}.
+
+POST /api/cameras/close
+Requests capture threads to stop, then returns HTTP 200 with
+{"ok":true,"cameras":{...}}. A thread that does not stop within five
+seconds is logged as a warning.
+
+LEGACY HTTP / WEB ENDPOINTS
+---------------------------
+Base URL: http://<server-ip>:<http-port>
+Default port: 8080
+
+GET / or /index.html
+Returns the camera control web page.
+
+GET /status
+Returns JSON with per-camera fps, gain, and exposure_us, for example:
+{"cam0":{"fps":29.8,"gain":1.0,"exposure_us":13500}}
+
+POST /controls
+JSON request body (cam_id is required; gain and exposure_us are optional):
+{"cam_id":0,"gain":4.0,"exposure_us":5000}
+
+Updates AnalogueGain and ExposureTime without restarting the camera.
+A successful body is {"ok":true,"cam_id":0,"gain":4.0,"exposure_us":5000}.
+Errors return {"ok":false,"error":"..."}. This handler currently uses
+HTTP 200 for both successful and failed control updates.
+
+GET /snap/cam<camera_id>
+Alias: /snap/camera/<camera_id>
+Returns a 16-bit TIFF attachment; e.g. /snap/cam0.
+Capture errors return HTTP 503.
+
+GET /cam<camera_id>
+Alias: /camera/<camera_id>
+Returns an MJPEG multipart stream.
+
+Dedicated per-camera HTTP stream ports start at 8081 and are assigned in
+sorted camera order (first configured camera gets 8081, second gets 8082).
+On each dedicated port, GET /, /stream, and /index.html return that camera's
+MJPEG stream. For the default cameras [0, 1], these are:
+  http://<server-ip>:8081/  camera 0
+  http://<server-ip>:8082/  camera 1
+
+TCP MJPEG STREAM
+----------------
+In --protocol tcp mode, each camera listens on port 9000 + camera ID.
+The server sends repeated frames as:
+  4-byte unsigned frame length (big-endian), followed by JPEG bytes.
+Example: camera 0 uses port 9000; camera 1 uses port 9001.
+
+RTSP STREAM
+-----------
+In RTSP modes, each camera is published at:
+  rtsp://<server-ip>:<rtsp-port>/cam<camera_id>
+Default port is 8554; for example: rtsp://<server-ip>:8554/cam0.
+
+STARTUP EXAMPLES
+----------------
+Start HTTP and camera API on unprivileged defaults:
+  python3 autor_serv.py --protocol http --cameras 0 1
+
+Override the camera API port if needed:
+  python3 autor_serv.py --protocol http --api-port 8084 --cameras 0 1
+
+Start TCP streams and camera API:
+  python3 autor_serv.py --protocol tcp --cameras 0 1
+
+Use RTSP and proxied HTTP/TCP streams (camera control API and TIFF snapshots
+are not available in this mode; GPIO API remains available):
+  python3 autor_serv.py --protocol all --cameras 0 1
+
+RUN AT STARTUP WITH SYSTEMD
+---------------------------
+The repository includes autor-serv.service for running the server as a
+systemd-managed foreground process. Review its User, WorkingDirectory, and
+ExecStart paths/arguments and adjust them for your installation. The selected
+user must have camera access; the chosen protocol must also have the required
+ports and dependencies available.
+
+Install and enable the service:
+  sudo cp autor-serv.service /etc/systemd/system/
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now autor-serv.service
+
+Check status and logs:
+  sudo systemctl status autor-serv.service
+  sudo journalctl -u autor-serv.service -f
+
+Stop, restart, or disable:
+  sudo systemctl stop autor-serv.service
+  sudo systemctl restart autor-serv.service
+  sudo systemctl disable autor-serv.service
+
+The unit uses --protocol all by default. This mode captures both cameras with
+Picamera2 and republishes the local MJPEG feeds through mediamtx and ffmpeg;
+PyAV and rpicam-vid are not needed for that mode. Edit ExecStart to select a
+different protocol or cameras.
+systemd restarts the process after an unexpected worker or camera-capture
+failure. Normal systemctl stop sends SIGTERM and shuts the server down cleanly.
