@@ -90,7 +90,7 @@ HTTP 200 for both successful and failed control updates.
 
 GET /snap/cam<camera_id>
 Alias: /snap/camera/<camera_id>
-Returns a 16-bit TIFF attachment; e.g. /snap/cam0.
+Returns a JPEG attachment; e.g. /snap/cam0.
 Capture errors return HTTP 503.
 
 GET /cam<camera_id>

@@ -1157,16 +1157,19 @@ def main() -> None:
                     proxy_rtsp, f"rtsp://127.0.0.1:{args.rtsp_port}/cam{cam_id}",
                     buffers[cam_id], cam_id, stop,
                 )
+
         else:
             camera_manager = CameraManager(
                 args.cameras, buffers, args.width, args.height, args.fps,
                 args.gain, initial_exposures,
             )
             camera_manager.open_all()
+
         if want_http:
             _thread(run_http, buffers, args.http_port,
                     ip, args.rtsp_port, tcp_ports, stop,
                     args.gain, initial_exposures)
+
         if want_tcp:
             for cam_id in args.cameras:
                 _thread(run_tcp, buffers[cam_id], cam_id,
@@ -1191,6 +1194,7 @@ def main() -> None:
     log.info(f"Cameras : {args.cameras}   {args.width}x{args.height}@{args.fps}fps")
     log.info(f"Init    : gain={args.gain:.1f}  exposures={initial_exposures}µs")
     log.info("-" * 55)
+
     if want_http:
         log.info(f"  HTTP  http://{ip}:{args.http_port}/")
         for c in args.cameras:
@@ -1198,15 +1202,19 @@ def main() -> None:
             log.info(f"        /snap/cam{c}  TIFF 16-bit snapshot")
             log.info(f"        /status      JSON fps/gain/exposure")
             log.info(f"        /controls    POST gain+exposure")
+
     if camera_manager is not None:
         log.info(f"  API   http://{ip}:{args.api_port}/api/cameras/status")
+
     log.info(f"  GPIO  http://{ip}:{args.api_port}/api/gpio/status")
     if want_rtsp:
         for c in args.cameras:
             log.info(f"  RTSP  rtsp://{ip}:{args.rtsp_port}/cam{c}")
+
     if want_tcp:
         for c in args.cameras:
             log.info(f"  TCP   {ip}:{tcp_ports[c]}  (cam{c})")
+
     log.info("-" * 55)
     log.info("Send SIGTERM or press Ctrl+C to stop")
     log.info("=" * 55)
@@ -1224,23 +1232,27 @@ def main() -> None:
                 )
                 stop.set()
                 break
+
     if camera_manager is not None:
         camera_manager.close_all()
+
     log.info("Waiting for all server threads to stop...")
     for t in threads:
         t.join(timeout=5)
+
         if t.is_alive():
             log.warning(f"Thread {t.name} did not stop within 5 seconds")
+
     log.info("All services stopped.")
     if worker_failures:
         name, exc = worker_failures[0]
         raise RuntimeError(f"Background service {name} failed") from exc
+
     if camera_manager is not None:
         failure = camera_manager.failure()
         if failure is not None:
             cam_id, exc = failure
             raise RuntimeError(f"Camera capture cam{cam_id} failed") from exc
-
 
 if __name__ == "__main__":
     main()
